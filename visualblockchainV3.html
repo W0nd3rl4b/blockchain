@@ -1,0 +1,1678 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Bitcoin Blockchain — Realtime 3D Visualization</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- Three.js r128 -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root {
+    --bg: #000000;
+    --fg: #d2deec;
+    --dim: #7a8694;
+    --dim-alt: #4e5660;
+    --accent-green: #52f28b;
+    --panel-bg: rgba(8, 10, 14, 0.85);
+    --panel-border: rgba(120, 130, 145, 0.22);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* 3D WebGL Canvas */
+  #webgl-container {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+  }
+
+  /* 2D Overlay canvas for perspective labels & typography */
+  #overlay-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  /* HUD Overlays */
+  .hud-panel {
+    position: fixed;
+    z-index: 10;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  /* Legend (top-left) */
+  #legend {
+    left: 24px;
+    top: 24px;
+    font-size: 11px;
+    line-height: 1.2;
+    font-family: 'JetBrains Mono', monospace;
+  }
+  #legend table { border-collapse: separate; border-spacing: 0 2px; }
+  #legend th {
+    font-family: 'Inter', sans-serif;
+    font-size: 10px;
+    letter-spacing: 0.8px;
+    color: var(--dim);
+    text-align: right;
+    padding: 0 8px 4px 0;
+    font-weight: 600;
+  }
+  #legend td {
+    padding: 1px 7px 1px 0;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  #legend .btc { color: #8fa0b5; text-align: right; font-weight: 500; }
+  #legend .usd { color: #cfdbe8; text-align: right; padding-right: 9px; font-weight: 600; }
+  #legend .sw {
+    width: 13px;
+    height: 13px;
+    display: inline-block;
+    vertical-align: -2px;
+    border-radius: 2px;
+    box-shadow: 0 0 4px rgba(0,0,0,0.6);
+  }
+
+  /* Ticker (bottom-left) */
+  #ticker {
+    left: 24px;
+    bottom: 22px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: #9fb0c4;
+    text-shadow: 0 2px 8px rgba(0,0,0,0.9);
+    max-width: 650px;
+  }
+  #ticker h4 {
+    font-family: 'Inter', sans-serif;
+    font-size: 11px;
+    color: var(--dim);
+    margin-bottom: 6px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+  #tickrows {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .tick-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+    opacity: 0.95;
+    transition: opacity 0.3s ease;
+  }
+  .tick-row .in-addr { color: #52f28b; }
+  .tick-row .date { color: #7288a3; }
+  .tick-row .arr { color: #44566c; }
+  .tick-row .out-addr { color: #dfe7ef; }
+  .tick-row .val { color: #f6fcff; font-weight: 700; margin-left: auto; padding-left: 12px; }
+
+  /* Top Right Status & Controls */
+  #top-right {
+    right: 24px;
+    top: 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+  }
+  #status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    padding: 6px 12px;
+    border-radius: 20px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+  }
+  #status-pill .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #e0992a;
+    box-shadow: 0 0 10px #e0992a;
+    transition: background 0.3s, box-shadow 0.3s;
+  }
+  #status-pill.live .dot {
+    background: #33f080;
+    box-shadow: 0 0 12px #33f080;
+  }
+  #status-pill.sim .dot {
+    background: #4facfe;
+    box-shadow: 0 0 10px #4facfe;
+  }
+  #status-text {
+    color: #cad8e6;
+    letter-spacing: 0.5px;
+    font-weight: 500;
+  }
+  #block-info {
+    color: var(--dim);
+    font-size: 11px;
+    display: flex;
+    gap: 10px;
+  }
+  #block-info .val { color: #eaf1f8; font-weight: 600; }
+
+  /* Controls Hint & Actions */
+  #controls-bar {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .hud-btn {
+    background: rgba(20, 28, 40, 0.75);
+    border: 1px solid rgba(120, 150, 190, 0.25);
+    color: #92a4ba;
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-family: 'Inter', sans-serif;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .hud-btn:hover {
+    background: rgba(35, 50, 72, 0.95);
+    color: #eaf1f8;
+    border-color: rgba(140, 180, 230, 0.5);
+  }
+
+  /* Bottom Right Signature */
+  #sig {
+    right: 24px;
+    bottom: 20px;
+    font-size: 10px;
+    color: #3b4756;
+    font-family: 'JetBrains Mono', monospace;
+    letter-spacing: 0.4px;
+  }
+  #sig a { color: inherit; text-decoration: none; }
+  #sig a:hover { color: #586b82; }
+
+  /* Tooltip for 3D block inspection */
+  #tooltip {
+    position: fixed;
+    z-index: 100;
+    background: rgba(8, 14, 22, 0.94);
+    border: 1px solid rgba(82, 242, 139, 0.4);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.85), 0 0 15px rgba(82, 242, 139, 0.2);
+    border-radius: 6px;
+    padding: 10px 14px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: #e2ecf5;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    white-space: nowrap;
+    backdrop-filter: blur(12px);
+  }
+  #tooltip.visible { opacity: 1; }
+  #tooltip .tt-title {
+    font-family: 'Inter', sans-serif;
+    font-size: 10px;
+    color: #52f28b;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    margin-bottom: 4px;
+    font-weight: 700;
+  }
+  #tooltip .tt-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    line-height: 1.4;
+  }
+  #tooltip .tt-label { color: #6d8098; }
+  #tooltip .tt-val { color: #ffffff; font-weight: 600; }
+
+  @media (max-width: 768px) {
+    #legend { left: 12px; top: 12px; font-size: 10px; }
+    #top-right { right: 12px; top: 12px; font-size: 10px; }
+    #ticker { left: 12px; bottom: 38px; max-width: calc(100vw - 24px); font-size: 10px; }
+    #sig { right: 12px; bottom: 12px; font-size: 9px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="webgl-container"></div>
+<canvas id="overlay-canvas"></canvas>
+
+<!-- Top Left Legend -->
+<div id="legend" class="hud-panel">
+  <table>
+    <thead>
+      <tr>
+        <th class="btc">BTC</th>
+        <th class="usd">USD</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody id="legend-body"></tbody>
+  </table>
+</div>
+
+<!-- Top Right Status -->
+<div id="top-right" class="hud-panel">
+  <div id="status-pill">
+    <span class="dot"></span>
+    <span id="status-text">CONNECTING…</span>
+  </div>
+  <div id="block-info">
+    <span>HEIGHT <span id="height-val" class="val">—</span></span>
+    <span>BTC/USD <span id="price-val" class="val">$65,000</span></span>
+  </div>
+  <div id="controls-bar">
+    <button class="hud-btn" id="btn-toggle-sim" title="Toggle simulation mode">Mode: Auto</button>
+    <button class="hud-btn" id="btn-audio" title="Toggle audio sound blips">Audio: Off</button>
+  </div>
+</div>
+
+<!-- Bottom Left Ticker -->
+<div id="ticker" class="hud-panel">
+  <h4>New transactions:</h4>
+  <div id="tickrows"></div>
+</div>
+
+<!-- Bottom Right Signature -->
+<div id="sig">
+  rebuilt homage to <a href="https://visualblockchain.org" target="_blank" rel="noopener">visualblockchain.org</a> · steve@visualblockchain.org
+</div>
+
+<!-- Hover Tooltip -->
+<div id="tooltip">
+  <div class="tt-title" id="tt-title">Block Details</div>
+  <div class="tt-row"><span class="tt-label">Block:</span><span class="tt-val" id="tt-time">—</span></div>
+  <div class="tt-row"><span class="tt-label">Transactions:</span><span class="tt-val" id="tt-txs">—</span></div>
+  <div class="tt-row"><span class="tt-label">Volume USD:</span><span class="tt-val" id="tt-usd">—</span></div>
+  <div class="tt-row"><span class="tt-label">Volume BTC:</span><span class="tt-val" id="tt-btc">—</span></div>
+</div>
+
+<script>
+"use strict";
+
+/* ============================================================
+   The Bitcoin Blockchain — Realtime 3D Wall
+   An authentic 3D WebGL homage to visualblockchain.org
+   ============================================================ */
+
+// ---- Configuration & Dimensions -----------------------------
+const COLS = 140;             // Wall columns (oldest archive on left -> active column on right)
+const ROWS = 32;              // Blocks per vertical column
+const DETAIL_CUTOFF_COL = 32; // Far-left columns are out-of-focus archive with no detailed info
+let   BTC_PRICE = 65000;
+let   latestBlockHeight = 870000;
+
+// Timeline markers (non-linear logarithmic progression)
+const TIMELINE_MARKS = [
+  { t: 0.00, label: "2009" },
+  { t: 0.12, label: "3 years ago" },
+  { t: 0.28, label: "Last year" },
+  { t: 0.43, label: "6 months ago" },
+  { t: 0.58, label: "Last month" },
+  { t: 0.70, label: "Last week" },
+  { t: 0.81, label: "3 days ago" },
+  { t: 0.89, label: "12 hours ago" },
+  { t: 0.95, label: "an hour ago" },
+  { t: 1.00, label: "Just now" }
+];
+
+// USD Logarithmic color ramp — Palette 3 (Row 1, Col 3: Slate -> Emerald -> Meadow Green -> Olive -> Pale Sage)
+const STOPS = [
+  [10,         [ 66,  81, 102]], // 0.001 BTC / $10        — deep slate
+  [100,        [ 54, 111, 103]], // 0.01  BTC / $100       — slate-teal
+  [1000,       [ 43, 140, 103]], // 0.1   BTC / $1,000     — emerald
+  [10000,      [ 64, 153,  97]], // 1     BTC / $10,000    — jade green
+  [100000,     [ 84, 166,  91]], // 10    BTC / $100,000   — meadow green
+  [1000000,    [142, 187,  97]], // 100   BTC / $1 Million — moss lime
+  [10000000,   [199, 207, 103]], // 1,000 BTC / $10M      — olive lime
+  [100000000,  [214, 220, 136]], // 10,000 BTC / $100M     — soft chartreuse
+  [1000000000, [228, 232, 168]]  // 100,000 BTC / $1B      — pale sage
+];
+
+function getRampRgb(usd) {
+  if (usd <= 0) return [42, 50, 62];
+  if (usd <= STOPS[0][0]) return STOPS[0][1];
+  const L = Math.log10(usd);
+  for (let i = 0; i < STOPS.length - 1; i++) {
+    const a = STOPS[i], b = STOPS[i + 1];
+    const la = Math.log10(a[0]), lb = Math.log10(b[0]);
+    if (L <= lb) {
+      const f = (L - la) / (lb - la);
+      return [
+        Math.round(a[1][0] + (b[1][0] - a[1][0]) * f),
+        Math.round(a[1][1] + (b[1][1] - a[1][1]) * f),
+        Math.round(a[1][2] + (b[1][2] - a[1][2]) * f)
+      ];
+    }
+  }
+  return STOPS[STOPS.length - 1][1];
+}
+
+function getTxBrightness(txs) {
+  // High transaction count in a block makes its color brighter without washing out saturation
+  const norm = Math.min(1, Math.log10(1 + Math.max(0, txs || 0)) / Math.log10(8000));
+  return 0.45 + 0.55 * norm;
+}
+
+function getThreeColor(usd, txs, c, r, status) {
+  if (status === "empty") {
+    return new THREE.Color(16 / 255, 20 / 255, 26 / 255);
+  }
+  if (c < DETAIL_CUTOFF_COL) {
+    // Far-left beginning of the wall: muted archive fading into black fog
+    const fade = 0.28 + 0.72 * (c / DETAIL_CUTOFF_COL);
+    const base = (44 + ((c + r) % 3) * 8 + ((c * 7 + r * 11) % 8)) * fade;
+    return new THREE.Color(base / 255, (base + 4) / 255, (base + 10) / 255);
+  }
+  const txBright = getTxBrightness(txs);
+  if (usd <= 0) {
+    const base = (42 + ((c + r) % 3) * 8) * txBright;
+    return new THREE.Color(base / 255, (base + 5) / 255, (base + 12) / 255);
+  }
+  const rgb = getRampRgb(usd);
+  const focus = c < DETAIL_CUTOFF_COL + 6
+    ? 0.55 + 0.45 * ((c - DETAIL_CUTOFF_COL) / 6)
+    : 1.0;
+  const mult = focus * txBright;
+  return new THREE.Color((rgb[0] * mult) / 255, (rgb[1] * mult) / 255, (rgb[2] * mult) / 255);
+}
+
+// Build the HTML Legend table
+(function buildLegend() {
+  const tbody = document.getElementById("legend-body");
+  const legendData = [
+    ["100,000", "$1 Billion", 1e9],
+    ["10,000",  "$100 Million", 1e8],
+    ["1,000",   "$10 Million", 1e7],
+    ["100",     "$1 Million", 1e6],
+    ["10",      "$100,000", 1e5],
+    ["1",       "$10,000", 1e4],
+    ["0.1",     "$1,000", 1e3],
+    ["0.01",    "$100", 1e2],
+    ["0.001",   "$10", 1e1]
+  ];
+  legendData.forEach(([btc, usd, val]) => {
+    const rgb = getRampRgb(val);
+    const row = document.createElement("tr");
+    row.innerHTML = `
+      <td class="btc">${btc}</td>
+      <td class="usd">${usd}</td>
+      <td><span class="sw" style="background: rgb(${rgb[0]},${rgb[1]},${rgb[2]});"></span></td>
+    `;
+    tbody.appendChild(row);
+  });
+})();
+
+// ---- WebGL & Three.js Scene Setup ---------------------------
+const container = document.getElementById("webgl-container");
+const overlayCanvas = document.getElementById("overlay-canvas");
+const ctxOverlay = overlayCanvas.getContext("2d");
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+scene.fog = new THREE.FogExp2(0x000000, 0.0095);
+
+const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 500);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+renderer.setClearColor(0x000000, 1);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.toneMapping = THREE.NoToneMapping;
+container.appendChild(renderer.domElement);
+
+// ---- Lights -------------------------------------------------
+const ambientLight = new THREE.AmbientLight(0x282c32, 0.85);
+scene.add(ambientLight);
+
+// Key Directional Light (positioned to light both top and right faces of extruded cubes)
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.35);
+dirLight.position.set(36, 30, 48);
+scene.add(dirLight);
+
+// Backlight (soft neutral rim along receding left edge)
+const rimLight = new THREE.DirectionalLight(0x808690, 0.55);
+rimLight.position.set(-45, 12, 15);
+scene.add(rimLight);
+
+// Front-column dynamic neon glow light
+const frontAccentLight = new THREE.PointLight(0x52f28b, 2.6, 50);
+frontAccentLight.position.set(24, 0, 10);
+scene.add(frontAccentLight);
+
+// ---- 3D Geometry Layout Math --------------------------------
+// The 3D wall spans from X_LEFT (-80) to X_RIGHT (+20)
+const X_LEFT = -80.0;
+const X_RIGHT = 20.0;
+const WALL_SPAN_X = X_RIGHT - X_LEFT;
+const WALL_HEIGHT = 21.5;
+const CELL_HEIGHT = WALL_HEIGHT / ROWS;
+const WALL_BASE_DEPTH = 0.55;
+
+// Non-linear column distribution (exponential compression toward vanishing point at 2009)
+const POW_EXP = 1.85;
+function colFrac(c) {
+  return Math.pow(Math.max(0, Math.min(1, c / (COLS - 1))), POW_EXP);
+}
+function colX(c) {
+  return X_LEFT + WALL_SPAN_X * colFrac(c);
+}
+function colWidth(c) {
+  const c1 = Math.min(COLS - 1, c + 1);
+  const c0 = Math.max(0, c);
+  if (c === COLS - 1) {
+    return colX(COLS - 1) - colX(COLS - 2);
+  }
+  return Math.max(0.14, colX(c1) - colX(c0));
+}
+function rowY(r) {
+  return (ROWS / 2 - r - 0.5) * CELL_HEIGHT;
+}
+
+// ---- Data State ---------------------------------------------
+function makeEmptyCell(status = "empty") {
+  return { status, usd: 0, txs: 0, height: null, time: null };
+}
+function makeEmptyCol(status = "empty") {
+  return Array.from({ length: ROWS }, () => makeEmptyCell(status));
+}
+const wallData = Array.from({ length: COLS }, () => makeEmptyCol("empty"));
+let builtInCol = 0; // Number of mined blocks in the active rightmost column (0..ROWS-1)
+function getActiveRow() {
+  return Math.max(0, ROWS - 1 - builtInCol);
+}
+
+// ---- 3D Historical Wall (InstancedMesh) ----------------------
+const histColsCount = COLS - 1;
+const histInstancesTotal = histColsCount * ROWS;
+
+const unitBoxGeom = new THREE.BoxGeometry(1, 1, 1);
+const histMaterial = new THREE.MeshStandardMaterial({
+  roughness: 0.25,
+  metalness: 0.12,
+  transparent: true,
+  opacity: 0.88,
+  flatShading: false
+});
+
+const histInstancedMesh = new THREE.InstancedMesh(unitBoxGeom, histMaterial, histInstancesTotal);
+histInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(histInstancedMesh);
+
+const dummyObj = new THREE.Object3D();
+
+function updateHistInstance(c, r) {
+  if (c >= COLS - 1) return;
+  const idx = c * ROWS + r;
+  const w = colWidth(c) * 0.93;
+  const h = CELL_HEIGHT * 0.93;
+  const d = WALL_BASE_DEPTH;
+  const x = colX(c) + w / 2;
+  const y = rowY(r);
+  const z = d / 2;
+
+  dummyObj.position.set(x, y, z);
+  dummyObj.scale.set(w, h, d);
+  dummyObj.updateMatrix();
+  histInstancedMesh.setMatrixAt(idx, dummyObj.matrix);
+
+  const cell = wallData[c][r];
+  const color = getThreeColor(cell.usd, cell.txs, c, r, cell.status);
+  histInstancedMesh.setColorAt(idx, color);
+}
+
+function rebuildHistoricalWall() {
+  for (let c = 0; c < histColsCount; c++) {
+    for (let r = 0; r < ROWS; r++) {
+      updateHistInstance(c, r);
+    }
+  }
+  histInstancedMesh.instanceMatrix.needsUpdate = true;
+  if (histInstancedMesh.instanceColor) histInstancedMesh.instanceColor.needsUpdate = true;
+  histMaterial.needsUpdate = true;
+}
+
+// ---- 3D Front Active Column (Extruded 3D Voxels) -------------
+const frontBlocks = [];
+const frontGroup = new THREE.Group();
+scene.add(frontGroup);
+
+const cFront = COLS - 1;
+const frontW = colWidth(cFront) * 0.96;
+const frontH = CELL_HEIGHT * 0.96;
+
+for (let r = 0; r < ROWS; r++) {
+  const geom = new THREE.BoxGeometry(frontW, frontH, 1);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x2a323e,
+    roughness: 0.22,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.82,
+    emissive: 0x000000,
+    emissiveIntensity: 0
+  });
+  const mesh = new THREE.Mesh(geom, mat);
+
+  const x = colX(cFront) + frontW / 2;
+  const y = rowY(r);
+  mesh.position.set(x, y, 0.6);
+
+  // Crisp white wireframe border for authentic voxel look
+  const edges = new THREE.EdgesGeometry(geom);
+  const lineMat = new THREE.LineBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending
+  });
+  const wire = new THREE.LineSegments(edges, lineMat);
+  mesh.add(wire);
+
+  frontBlocks.push({
+    mesh,
+    mat,
+    wire,
+    lineMat,
+    row: r,
+    targetDepth: 1.0,
+    currentDepth: 1.0,
+    glow: 0.0
+  });
+
+  frontGroup.add(mesh);
+}
+
+function updateFrontBlock(r) {
+  const block = frontBlocks[r];
+  const cell = wallData[cFront][r];
+  const txBright = getTxBrightness(cell.txs);
+
+  if (cell.status === "empty") {
+    block.mat.color.setRGB(18 / 255, 22 / 255, 28 / 255);
+    block.mat.opacity = 0.28;
+    block.mat.emissive.setRGB(0, 0, 0);
+    block.mat.emissiveIntensity = 0;
+    block.targetDepth = 0.35;
+  } else if (cell.usd > 0) {
+    const baseColor = getThreeColor(cell.usd, cell.txs, cFront, r, cell.status);
+    block.mat.color.copy(baseColor);
+    block.mat.opacity = 0.90;
+    block.mat.emissive.copy(baseColor);
+    block.mat.emissiveIntensity = (cell.status === "mining" ? 0.30 : 0.18) * txBright;
+    const volBoost = Math.min(2.8, Math.log10(Math.max(10, cell.usd)) * 0.48);
+    block.targetDepth = 1.2 + volBoost;
+  } else {
+    block.mat.color.setRGB(42 / 255, 50 / 255, 62 / 255);
+    block.mat.opacity = 0.72;
+    block.mat.emissive.setRGB(0, 0, 0);
+    block.mat.emissiveIntensity = 0;
+    block.targetDepth = 1.0;
+  }
+}
+
+// ---- Dynamic 3D Coin-Age Lasers & Traveling Photons ---------
+const activeLasers = [];
+const laserGroup = new THREE.Group();
+scene.add(laserGroup);
+
+// Laser origin UTXO highlight boxes on historical wall (white border + green glow)
+const originMarkers = [];
+const markerGroup = new THREE.Group();
+scene.add(markerGroup);
+
+const sharedMarkerGeom = new THREE.BoxGeometry(1, 1, 1);
+const sharedMarkerEdges = new THREE.EdgesGeometry(sharedMarkerGeom);
+const sharedPhotonGeom = new THREE.SphereGeometry(0.3, 12, 12);
+
+function formatUsdTag(usd) {
+  if (usd >= 1 && usd < 1000) return "$" + Math.round(usd);
+  if (usd >= 1000 && usd < 1000000) return "$" + (usd / 1000).toFixed(1) + "k";
+  if (usd >= 1000000) return "$" + (usd / 1000000).toFixed(1) + "M";
+  return "";
+}
+
+function createOriginMarker(c, r) {
+  const w = colWidth(c) * 1.08;
+  const h = CELL_HEIGHT * 1.08;
+  const d = WALL_BASE_DEPTH * 1.2;
+  const lineMat = new THREE.LineBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 1.0,
+    blending: THREE.AdditiveBlending
+  });
+  const wireMesh = new THREE.LineSegments(sharedMarkerEdges, lineMat);
+
+  const boxMat = new THREE.MeshBasicMaterial({
+    color: 0x52f28b,
+    transparent: true,
+    opacity: 0.65,
+    blending: THREE.AdditiveBlending
+  });
+  const fillMesh = new THREE.Mesh(sharedMarkerGeom, boxMat);
+
+  const group = new THREE.Group();
+  group.add(wireMesh);
+  group.add(fillMesh);
+  group.scale.set(w, h, d);
+
+  const x = colX(c) + w / 2;
+  const y = rowY(r);
+  group.position.set(x, y, d / 2 + 0.05);
+
+  markerGroup.add(group);
+  originMarkers.push({ group, lineMat, boxMat, life: 1.0 });
+}
+
+function triggerCoinAgeLaser(c1, r1, r2, usd) {
+  const c2 = COLS - 1;
+  const p1 = new THREE.Vector3(
+    colX(c1) + colWidth(c1) / 2,
+    rowY(r1),
+    WALL_BASE_DEPTH + 0.1
+  );
+  const p2 = new THREE.Vector3(
+    colX(c2) + frontW / 2,
+    rowY(r2),
+    frontBlocks[r2].currentDepth + 0.2
+  );
+
+  // True 3D curved trajectory arching forward into +Z space toward viewer
+  const dist = p1.distanceTo(p2);
+  const midX = (p1.x + p2.x) * 0.5;
+  const midY = Math.max(p1.y, p2.y) + 1.4 + dist * 0.04;
+  const midZ = 4.0 + dist * 0.09;
+
+  const pMid = new THREE.Vector3(midX, midY, midZ);
+  const curve = new THREE.QuadraticBezierCurve3(p1, pMid, p2);
+
+  // Outer glowing green laser beam
+  const tubeGeom = new THREE.TubeGeometry(curve, 32, 0.09, 6, false);
+  const tubeMat = new THREE.MeshBasicMaterial({
+    color: 0x66ffa0,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending
+  });
+  const tubeMesh = new THREE.Mesh(tubeGeom, tubeMat);
+  laserGroup.add(tubeMesh);
+
+  // Core bright white laser beam
+  const coreGeom = new THREE.TubeGeometry(curve, 32, 0.04, 6, false);
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending
+  });
+  const coreMesh = new THREE.Mesh(coreGeom, coreMat);
+  laserGroup.add(coreMesh);
+
+  // Traveling photon particle (shared geometry)
+  const photonMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    blending: THREE.AdditiveBlending
+  });
+  const photonMesh = new THREE.Mesh(sharedPhotonGeom, photonMat);
+  laserGroup.add(photonMesh);
+
+  // Origin UTXO highlight marker
+  createOriginMarker(c1, r1);
+
+  activeLasers.push({
+    tubeMesh,
+    tubeGeom,
+    tubeMat,
+    coreMesh,
+    coreGeom,
+    coreMat,
+    photonMesh,
+    photonMat,
+    curve,
+    progress: 0.0,
+    speed: 1.6 + Math.random() * 0.6,
+    life: 1.0
+  });
+
+  playBlip(usd);
+}
+
+// ---- Floating Dollar Tags List ------------------------------
+const floatingDollarTags = [];
+function addFloatingTag(x3, y3, z3, text) {
+  if (!text) return;
+  const tag = {
+    pos: new THREE.Vector3(x3 + 1.2, y3, z3),
+    text,
+    alpha: 1.0,
+    vy: 0.008 + Math.random() * 0.008,
+    vx: 0.015
+  };
+  floatingDollarTags.push(tag);
+  if (floatingDollarTags.length > 24) floatingDollarTags.shift();
+}
+
+// ---- Static Camera Alignment --------------------------------
+// Signature visualblockchain vantage point — balanced oblique angle
+const DEFAULT_CAM_POS = new THREE.Vector3(27.0, 2.2, 40.0);
+const DEFAULT_LOOK_AT = new THREE.Vector3(-1.8, -0.2, 0.0);
+
+camera.position.copy(DEFAULT_CAM_POS);
+camera.lookAt(DEFAULT_LOOK_AT);
+
+// Hover state (throttled to animation frame)
+const hoverState = { normX: 0, normY: 0, clientX: 0, clientY: 0, dirty: false };
+window.addEventListener("mousemove", (e) => {
+  hoverState.normX = (e.clientX / window.innerWidth) * 2 - 1;
+  hoverState.normY = -(e.clientY / window.innerHeight) * 2 + 1;
+  hoverState.clientX = e.clientX;
+  hoverState.clientY = e.clientY;
+  hoverState.dirty = true;
+});
+
+function handleResize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+
+  const dpr = window.devicePixelRatio || 1;
+  overlayCanvas.width = Math.round(w * dpr);
+  overlayCanvas.height = Math.round(h * dpr);
+  ctxOverlay.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", handleResize);
+handleResize();
+
+// ---- Interactive Hover Raycasting ---------------------------
+const raycaster = new THREE.Raycaster();
+const mouseVec = new THREE.Vector2();
+const tooltipEl = document.getElementById("tooltip");
+const ttTitle = document.getElementById("tt-title");
+const ttTime = document.getElementById("tt-time");
+const ttTxs = document.getElementById("tt-txs");
+const ttUsd = document.getElementById("tt-usd");
+const ttBtc = document.getElementById("tt-btc");
+
+function positionTooltip(clientX, clientY) {
+  const pad = 12;
+  const tw = tooltipEl.offsetWidth || 200;
+  const th = tooltipEl.offsetHeight || 100;
+  const left = Math.max(pad, Math.min(window.innerWidth - tw - pad, clientX - tw / 2));
+  const top = Math.max(pad, clientY - th - 16);
+  tooltipEl.style.left = left + "px";
+  tooltipEl.style.top = top + "px";
+}
+
+function showBlockTooltip(cell, label, clientX, clientY, isOutOfFocus) {
+  if (isOutOfFocus) {
+    ttTitle.textContent = "Historical Archive";
+    ttTime.textContent = "Out of focus";
+    ttTxs.textContent = "No detailed info";
+    ttUsd.textContent = "—";
+    ttBtc.textContent = "—";
+  } else if (cell.status === "empty") {
+    ttTitle.textContent = "Unmined Slot";
+    ttTime.textContent = label;
+    ttTxs.textContent = "0";
+    ttUsd.textContent = "$0";
+    ttBtc.textContent = "0.0000 BTC";
+  } else {
+    ttTitle.textContent = cell.status === "mining" ? "Current Block (Mining)" : "Mined Block";
+    ttTime.textContent = cell.height ? `#${cell.height.toLocaleString()} (${label})` : label;
+    ttTxs.textContent = cell.txs.toLocaleString();
+    ttUsd.textContent = cell.usd > 0 ? "$" + cell.usd.toLocaleString(undefined, { maximumFractionDigits: 0 }) : "$0";
+    ttBtc.textContent = cell.usd > 0 ? (cell.usd / BTC_PRICE).toFixed(4) + " BTC" : "0.0000 BTC";
+  }
+  tooltipEl.classList.add("visible");
+  positionTooltip(clientX, clientY);
+}
+
+function handleHover(normX, normY, clientX, clientY) {
+  mouseVec.set(normX, normY);
+  raycaster.setFromCamera(mouseVec, camera);
+
+  // Check front column blocks
+  const frontMeshes = frontBlocks.map(b => b.mesh);
+  const frontIntersects = raycaster.intersectObjects(frontMeshes);
+
+  if (frontIntersects.length > 0) {
+    const hitMesh = frontIntersects[0].object;
+    const block = frontBlocks.find(b => b.mesh === hitMesh);
+    if (block) {
+      const cell = wallData[cFront][block.row];
+      const slotNum = ROWS - block.row;
+      const label = cell.status === "mining"
+        ? `Building (${slotNum}/${ROWS})`
+        : cell.status === "empty"
+          ? `Slot ${slotNum}/${ROWS}`
+          : `Col ${COLS}, #${slotNum}`;
+      showBlockTooltip(cell, label, clientX, clientY, false);
+      return;
+    }
+  }
+
+  // Check historical wall instances
+  const histIntersects = raycaster.intersectObject(histInstancedMesh);
+  if (histIntersects.length > 0) {
+    const instanceId = histIntersects[0].instanceId;
+    if (instanceId !== undefined && instanceId >= 0) {
+      const c = Math.floor(instanceId / ROWS);
+      const r = instanceId % ROWS;
+      if (c < COLS - 1) {
+        const cell = wallData[c][r];
+        const isOutOfFocus = c < DETAIL_CUTOFF_COL;
+        const frac = c / (COLS - 1);
+        let timeLabel = "Past Block";
+        for (let i = 0; i < TIMELINE_MARKS.length - 1; i++) {
+          if (frac >= TIMELINE_MARKS[i].t && frac <= TIMELINE_MARKS[i + 1].t) {
+            timeLabel = `~${TIMELINE_MARKS[i].label}`;
+            break;
+          }
+        }
+        showBlockTooltip(cell, timeLabel, clientX, clientY, isOutOfFocus);
+        return;
+      }
+    }
+  }
+
+  tooltipEl.classList.remove("visible");
+}
+
+// ---- 2D Projected Perspective Typography Overlay ------------
+const projVec = new THREE.Vector3();
+function toScreen(x, y, z) {
+  projVec.set(x, y, z);
+  projVec.project(camera);
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  return {
+    x: (projVec.x * 0.5 + 0.5) * w,
+    y: (-projVec.y * 0.5 + 0.5) * h,
+    visible: projVec.z < 1.0
+  };
+}
+
+// ---- 3D "Hollywood Sign" Header Above Wall --------------------
+(function createWallTitleSign() {
+  const c = document.createElement("canvas");
+  c.width = 1400;
+  c.height = 200;
+  const g = c.getContext("2d");
+
+  function drawSignText() {
+    g.clearRect(0, 0, c.width, c.height);
+    g.font = "600 92px -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif";
+    if ("letterSpacing" in g) g.letterSpacing = "-1.5px";
+    g.fillStyle = "rgba(238, 243, 249, 0.96)";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.shadowColor = "rgba(0, 0, 0, 0.95)";
+    g.shadowBlur = 14;
+    g.fillText("The Bitcoin Blockchain", c.width / 2, c.height / 2);
+  }
+  drawSignText();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  tex.minFilter = THREE.LinearFilter;
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      drawSignText();
+      tex.needsUpdate = true;
+    });
+  }
+
+  const signW = 46;
+  const signH = signW * (c.height / c.width);
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), mat);
+  mesh.position.set(-12, WALL_HEIGHT / 2 + signH * 0.52, 0.25);
+  scene.add(mesh);
+})();
+
+function drawPerspectiveLabels() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  ctxOverlay.clearRect(0, 0, w, h);
+
+  // 2. "Block Stack" floating vertically along right edge
+  const pAddr1 = toScreen(colX(cFront) + frontW + 2.3, WALL_HEIGHT / 2 - 1.8, 0);
+  const pAddr2 = toScreen(colX(cFront) + frontW + 2.3, -WALL_HEIGHT / 2 + 1.8, 0);
+
+  if (pAddr1.visible && pAddr2.visible) {
+    const angle = Math.atan2(pAddr2.y - pAddr1.y, pAddr2.x - pAddr1.x);
+    ctxOverlay.save();
+    const midX = (pAddr1.x + pAddr2.x) * 0.5 + 30;
+    const midY = (pAddr1.y + pAddr2.y) * 0.5;
+    ctxOverlay.translate(midX, midY);
+    ctxOverlay.rotate(angle);
+    ctxOverlay.font = "600 13px 'Inter', sans-serif";
+    ctxOverlay.fillStyle = "#8da2bc";
+    ctxOverlay.textAlign = "center";
+    ctxOverlay.fillText("Block Stack", 0, 0);
+    ctxOverlay.restore();
+  }
+
+  // 3. Block slot markers on the front column (1..32 bottom-to-top)
+  ctxOverlay.save();
+  ctxOverlay.font = "10px 'JetBrains Mono', monospace";
+  ctxOverlay.textAlign = "left";
+  ctxOverlay.textBaseline = "middle";
+
+  const activeRow = getActiveRow();
+  for (let r = 0; r < ROWS; r++) {
+    const block = frontBlocks[r];
+    const pt = toScreen(colX(cFront) + frontW + 0.35, rowY(r), block.currentDepth * 0.5);
+    if (!pt.visible || pt.x < 0 || pt.x > w || pt.y < 0 || pt.y > h) continue;
+
+    const slotNum = ROWS - r;
+    if (r === activeRow) {
+      ctxOverlay.fillStyle = "rgba(82, 242, 139, 0.95)";
+      ctxOverlay.shadowColor = "rgba(82, 242, 139, 0.9)";
+      ctxOverlay.shadowBlur = 8;
+      ctxOverlay.fillText(`▸ #${slotNum}`, pt.x + 6, pt.y);
+    } else if (wallData[cFront][r].status === "mined") {
+      ctxOverlay.fillStyle = "#8fa4be";
+      ctxOverlay.shadowBlur = 0;
+      ctxOverlay.fillText(`${slotNum}`, pt.x + 6, pt.y);
+    } else {
+      ctxOverlay.fillStyle = "#3c4a5c";
+      ctxOverlay.shadowBlur = 0;
+      ctxOverlay.fillText(`·`, pt.x + 6, pt.y);
+    }
+  }
+  ctxOverlay.restore();
+
+  // 4. Timeline tick marks along the base of the wall
+  ctxOverlay.save();
+  ctxOverlay.font = "10px 'Inter', sans-serif";
+  ctxOverlay.textAlign = "center";
+  ctxOverlay.fillStyle = "#637892";
+
+  for (const mark of TIMELINE_MARKS) {
+    if (mark.t < 0.28) continue; // Only show labels from "Last year" to "Just now"
+    const c = Math.round(mark.t * (COLS - 1));
+    const pt = toScreen(colX(c), -WALL_HEIGHT / 2 - 0.8, 0);
+    if (!pt.visible || pt.x < 10 || pt.x > w - 10) continue;
+
+    ctxOverlay.fillText(mark.label, pt.x, pt.y + 14);
+    ctxOverlay.strokeStyle = "rgba(99, 120, 146, 0.4)";
+    ctxOverlay.lineWidth = 1;
+    ctxOverlay.beginPath();
+    ctxOverlay.moveTo(pt.x, pt.y);
+    ctxOverlay.lineTo(pt.x, pt.y + 6);
+    ctxOverlay.stroke();
+  }
+  ctxOverlay.restore();
+
+  // 5. Floating Dollar Tags ($148, $75, etc.) in 3D right of front column
+  ctxOverlay.save();
+  ctxOverlay.font = "700 12px 'Inter', sans-serif";
+  ctxOverlay.textAlign = "left";
+  ctxOverlay.textBaseline = "middle";
+
+  for (let i = floatingDollarTags.length - 1; i >= 0; i--) {
+    const tag = floatingDollarTags[i];
+    tag.pos.y += tag.vy;
+    tag.pos.x += tag.vx;
+    tag.alpha *= 0.985;
+
+    const pt = toScreen(tag.pos.x, tag.pos.y, tag.pos.z);
+    if (pt.visible) {
+      ctxOverlay.fillStyle = `rgba(82, 242, 139, ${tag.alpha})`;
+      ctxOverlay.shadowColor = "rgba(82, 242, 139, 0.95)";
+      ctxOverlay.shadowBlur = 9;
+      ctxOverlay.fillText(tag.text, pt.x, pt.y);
+    }
+
+    if (tag.alpha < 0.04) {
+      floatingDollarTags.splice(i, 1);
+    }
+  }
+  ctxOverlay.restore();
+}
+
+// ---- Web Audio API (Futuristic Digital Blip) ----------------
+let audioCtx = null;
+let audioEnabled = false;
+document.getElementById("btn-audio").addEventListener("click", () => {
+  audioEnabled = !audioEnabled;
+  document.getElementById("btn-audio").textContent = audioEnabled ? "Audio: On" : "Audio: Off";
+  if (audioEnabled && !audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+});
+
+function playBlip(usd) {
+  if (!audioEnabled || !audioCtx) return;
+  try {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "sine";
+    const pitch = 440 + Math.min(1200, Math.log10(Math.max(10, usd)) * 220);
+    osc.frequency.setValueAtTime(pitch, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.04, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.12);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.13);
+  } catch (e) {}
+}
+
+// ---- Data & Transaction Landing Engine ----------------------
+let txCount = 0;
+let blockCount = 0;
+const tickrowsEl = document.getElementById("tickrows");
+
+function hashString(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function shortAddr(a, endChar) {
+  if (!a) return "──────────────";
+  if (endChar) {
+    const stem = a.length > 20 ? a.slice(0, 24) : a.slice(0, 16);
+    return stem + "…" + endChar;
+  }
+  if (a.length <= 16) return a;
+  return a.slice(0, 24) + "…" + a.slice(-1);
+}
+
+function formatBtcDate(daysAgo) {
+  const d = new Date(Date.now() - daysAgo * 86400000);
+  return d.toISOString().slice(0, 10);
+}
+
+function appendTickerRow(inAddr, dateStr, outAddr, btc) {
+  const row = document.createElement("div");
+  row.className = "tick-row";
+
+  const spanIn = document.createElement("span");
+  spanIn.className = "in-addr";
+  spanIn.textContent = shortAddr(inAddr);
+
+  const spanDate = document.createElement("span");
+  spanDate.className = "date";
+  spanDate.textContent = dateStr;
+
+  const spanArr = document.createElement("span");
+  spanArr.className = "arr";
+  spanArr.textContent = "->";
+
+  const spanOut = document.createElement("span");
+  spanOut.className = "out-addr";
+  spanOut.textContent = shortAddr(outAddr);
+
+  const spanVal = document.createElement("span");
+  spanVal.className = "val";
+  spanVal.textContent = `${btc < 0.01 ? btc.toFixed(4) : btc.toFixed(3)} BTC`;
+
+  row.append(spanIn, spanDate, spanArr, spanOut, spanVal);
+  tickrowsEl.prepend(row);
+  while (tickrowsEl.children.length > 5) {
+    tickrowsEl.removeChild(tickrowsEl.lastChild);
+  }
+}
+
+function landTx(btc, outAddr, inAddr, historicalDaysAgo) {
+  const usd = btc * BTC_PRICE;
+  txCount++;
+
+  // Land incoming tx into the active block currently being mined
+  const rowDest = getActiveRow();
+  const cell = wallData[cFront][rowDest];
+  cell.status = "mining";
+  cell.usd += usd;
+  cell.txs += 1;
+  cell.height = latestBlockHeight + 1;
+
+  // Front block 3D pulse, spring extrusion & white wireframe flash
+  const block = frontBlocks[rowDest];
+  block.glow = 1.0;
+  block.lineMat.color.setHex(0xffffff);
+  block.lineMat.opacity = 1.0;
+
+  const popAmount = 1.8 + Math.min(3.2, Math.log10(Math.max(10, cell.usd)) * 0.65);
+  block.currentDepth = Math.max(block.currentDepth, popAmount);
+  updateFrontBlock(rowDest);
+
+  // Historical origin block (only from detailed columns, not the out-of-focus archive)
+  let days = historicalDaysAgo;
+  if (days === undefined) {
+    const r = Math.random();
+    if (r < 0.40) days = 0.05 + Math.random() * 2;
+    else if (r < 0.70) days = 2 + Math.random() * 30;
+    else if (r < 0.90) days = 30 + Math.random() * 180;
+    else days = 180 + Math.random() * 1400;
+  }
+
+  const MAX_DAYS = 365 * 10;
+  const normTime = Math.max(0, Math.min(1, 1 - Math.log10(1 + days) / Math.log10(1 + MAX_DAYS)));
+  const colSrc = Math.max(DETAIL_CUTOFF_COL, Math.min(COLS - 2, Math.floor(Math.pow(normTime, 1 / POW_EXP) * (COLS - 1))));
+
+  const inHash = hashString((inAddr || "in") + String(txCount));
+  const rowSrc = inHash % ROWS;
+
+  if (wallData[colSrc][rowSrc].usd === 0) {
+    wallData[colSrc][rowSrc].status = "mined";
+    wallData[colSrc][rowSrc].usd = usd * 0.9;
+    wallData[colSrc][rowSrc].txs = 1 + Math.floor(Math.random() * 1200);
+    updateHistInstance(colSrc, rowSrc);
+    if (histInstancedMesh.instanceColor) histInstancedMesh.instanceColor.needsUpdate = true;
+  }
+
+  if (Math.random() < 0.68 || usd > 80) {
+    triggerCoinAgeLaser(colSrc, rowSrc, rowDest, usd);
+  }
+
+  const tagText = formatUsdTag(usd);
+  if (tagText) {
+    addFloatingTag(colX(cFront) + frontW + 0.6, rowY(rowDest), block.currentDepth * 0.8, tagText);
+  }
+
+  appendTickerRow(inAddr, formatBtcDate(days), outAddr, btc);
+}
+
+// ---- Block Solidification & Leftward Wall Expansion ---------
+let isScrolling = false;
+
+function applyRealBlockToCell(cell, b) {
+  const sat = b.extras && typeof b.extras.totalOutputAmt === "number"
+    ? b.extras.totalOutputAmt
+    : (b.extras && typeof b.extras.reward === "number" ? b.extras.reward : 312500000);
+  cell.status = "mined";
+  cell.height = b.height;
+  cell.txs = b.tx_count || 0;
+  cell.usd = (sat / 1e8) * BTC_PRICE;
+  cell.time = b.timestamp ? b.timestamp * 1000 : null;
+}
+
+function advanceBlock(newHeight, blockData) {
+  if (isScrolling) return;
+  if (newHeight !== undefined && newHeight <= latestBlockHeight) return;
+
+  isScrolling = true;
+  blockCount++;
+  latestBlockHeight = newHeight || (latestBlockHeight + 1);
+  heightVal.textContent = "#" + latestBlockHeight.toLocaleString();
+
+  // Finalize the current block in the active column
+  const finishedRow = getActiveRow();
+  const finishedCell = wallData[cFront][finishedRow];
+  if (blockData) {
+    applyRealBlockToCell(finishedCell, blockData);
+  } else {
+    finishedCell.status = "mined";
+    finishedCell.height = latestBlockHeight;
+    finishedCell.time = Date.now();
+    if (finishedCell.usd === 0) {
+      finishedCell.usd = 25000 + Math.random() * 150000;
+    }
+  }
+  updateFrontBlock(finishedRow);
+
+  builtInCol++;
+
+  if (builtInCol >= ROWS) {
+    // Column completed: expand wall to the left and start a new column
+    for (let c = 0; c < COLS - 1; c++) {
+      wallData[c] = wallData[c + 1];
+    }
+    wallData[cFront] = makeEmptyCol("empty");
+    builtInCol = 0;
+
+    rebuildHistoricalWall();
+    for (let r = 0; r < ROWS; r++) {
+      updateFrontBlock(r);
+    }
+  } else {
+    // Prepare the next block slot in the active column
+    const nextRow = getActiveRow();
+    wallData[cFront][nextRow].status = "mining";
+    wallData[cFront][nextRow].height = latestBlockHeight + 1;
+    frontBlocks[nextRow].glow = 0.8;
+    updateFrontBlock(nextRow);
+  }
+
+  frontAccentLight.intensity = 6.0;
+  setTimeout(() => {
+    isScrolling = false;
+  }, 400);
+}
+
+// ---- Live Feeds & WebSocket ---------------------------------
+const statusPill = document.getElementById("status-pill");
+const statusText = document.getElementById("status-text");
+const heightVal = document.getElementById("height-val");
+const priceVal = document.getElementById("price-val");
+const btnToggleSim = document.getElementById("btn-toggle-sim");
+let isLive = false;
+let simInterval = null;
+let userMode = "auto"; // "auto" | "live" | "sim"
+
+function setModePill(mode, label) {
+  statusPill.className = "";
+  statusPill.classList.add(mode === "live" ? "live" : "sim");
+  statusText.textContent = label;
+}
+
+function fetchPrice() {
+  fetch("https://mempool.space/api/v1/prices")
+    .then(r => r.json())
+    .then(data => {
+      if (data && data.USD) {
+        BTC_PRICE = data.USD;
+        priceVal.textContent = "$" + BTC_PRICE.toLocaleString();
+      }
+    })
+    .catch(err => console.warn("Price fetch failed:", err));
+}
+fetchPrice();
+setInterval(fetchPrice, 60000);
+
+// WebSocket connection to blockchain.info live mempool
+let ws = null;
+let wsHeartbeat = null;
+let wsReconnectTimer = null;
+
+function disconnectWebSocket() {
+  if (wsReconnectTimer) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
+  if (wsHeartbeat) {
+    clearInterval(wsHeartbeat);
+    wsHeartbeat = null;
+  }
+  isLive = false;
+  if (ws) {
+    ws.onclose = null;
+    ws.onerror = null;
+    ws.onmessage = null;
+    try { ws.close(); } catch (e) {}
+    ws = null;
+  }
+}
+
+function connectWebSocket() {
+  if (userMode === "sim") return;
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+
+  try {
+    ws = new WebSocket("wss://ws.blockchain.info/inv");
+
+    ws.onopen = () => {
+      if (userMode === "sim") {
+        disconnectWebSocket();
+        return;
+      }
+      stopSimulation();
+      setModePill("live", "LIVE · blockchain.info");
+      isLive = true;
+      ws.send(JSON.stringify({ op: "unconfirmed_sub" }));
+      ws.send(JSON.stringify({ op: "blocks_sub" }));
+
+      if (wsHeartbeat) clearInterval(wsHeartbeat);
+      wsHeartbeat = setInterval(() => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ op: "ping" }));
+        }
+      }, 30000);
+    };
+
+    ws.onmessage = (evt) => {
+      if (userMode === "sim") return;
+      try {
+        const msg = JSON.parse(evt.data);
+        if (msg.op === "utx") {
+          const tx = msg.x;
+          let totalSat = 0;
+          let outAddr = null;
+          let inAddr = null;
+
+          if (Array.isArray(tx.out)) {
+            for (const o of tx.out) totalSat += (o.value || 0);
+            if (tx.out[0]) outAddr = tx.out[0].addr;
+          }
+          if (Array.isArray(tx.inputs) && tx.inputs[0] && tx.inputs[0].prev_out) {
+            inAddr = tx.inputs[0].prev_out.addr;
+          }
+
+          if (totalSat > 0) {
+            landTx(totalSat / 1e8, outAddr, inAddr);
+          }
+        } else if (msg.op === "block") {
+          const h = msg.x && msg.x.height ? msg.x.height : undefined;
+          advanceBlock(h);
+        }
+      } catch (err) {
+        console.warn("WS message parse error:", err);
+      }
+    };
+
+    ws.onerror = () => {
+      isLive = false;
+      if (userMode === "auto") startSimulation();
+    };
+
+    ws.onclose = () => {
+      isLive = false;
+      if (wsHeartbeat) {
+        clearInterval(wsHeartbeat);
+        wsHeartbeat = null;
+      }
+      if (userMode === "auto") startSimulation();
+      if (userMode !== "sim" && !wsReconnectTimer) {
+        wsReconnectTimer = setTimeout(() => {
+          wsReconnectTimer = null;
+          connectWebSocket();
+        }, 8000);
+      }
+    };
+  } catch (e) {
+    isLive = false;
+    if (userMode === "auto") startSimulation();
+  }
+}
+
+let hasHydratedRecentBlocks = false;
+
+function hydrateRecentBlocks(blocks) {
+  latestBlockHeight = blocks[0].height;
+  heightVal.textContent = "#" + latestBlockHeight.toLocaleString();
+
+  // Populate the most recent mined slots backward from just below the active mining row
+  let col = cFront;
+  let row = getActiveRow() + 1;
+
+  for (let i = 0; i < blocks.length && col >= DETAIL_CUTOFF_COL; i++) {
+    if (row >= ROWS) {
+      col--;
+      row = 0;
+    }
+    if (col < DETAIL_CUTOFF_COL) break;
+    applyRealBlockToCell(wallData[col][row], blocks[i]);
+    row++;
+  }
+
+  wallData[cFront][getActiveRow()].height = latestBlockHeight + 1;
+  rebuildHistoricalWall();
+  for (let r = 0; r < ROWS; r++) {
+    updateFrontBlock(r);
+  }
+}
+
+function pollTipHeight() {
+  fetch("https://mempool.space/api/v1/blocks")
+    .then(r => r.json())
+    .then(blocks => {
+      if (!Array.isArray(blocks) || blocks.length === 0) return;
+
+      if (!hasHydratedRecentBlocks) {
+        hasHydratedRecentBlocks = true;
+        hydrateRecentBlocks(blocks);
+        return;
+      }
+
+      const tip = blocks[0];
+      if (tip.height > latestBlockHeight) {
+        if (userMode !== "sim") {
+          advanceBlock(tip.height, tip);
+        } else {
+          latestBlockHeight = tip.height;
+          heightVal.textContent = "#" + latestBlockHeight.toLocaleString();
+        }
+      }
+    })
+    .catch(err => console.warn("Tip height fetch failed:", err));
+}
+pollTipHeight();
+setInterval(pollTipHeight, 30000);
+
+// ---- Simulation Engine (Fallback & Instant Active) -----------
+const SIM_ADDR_CHARS = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function randomBase58(len) {
+  let s = "1";
+  for (let i = 1; i < len; i++) {
+    s += SIM_ADDR_CHARS[Math.floor(Math.random() * SIM_ADDR_CHARS.length)];
+  }
+  return s;
+}
+
+function simTx() {
+  const roll = Math.random();
+  let btc;
+  if (roll > 0.985) btc = 50 + Math.random() * 800;
+  else if (roll > 0.88) btc = 2 + Math.random() * 40;
+  else if (roll > 0.50) btc = 0.05 + Math.random() * 1.5;
+  else btc = 0.0003 + Math.random() * 0.04;
+
+  landTx(btc, randomBase58(34), randomBase58(34));
+}
+
+function startSimulation() {
+  if (simInterval) return;
+  setModePill("sim", "SIMULATED");
+  simInterval = setInterval(() => {
+    const burst = 1 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < burst; i++) simTx();
+  }, 320);
+}
+
+function stopSimulation() {
+  if (simInterval) {
+    clearInterval(simInterval);
+    simInterval = null;
+  }
+}
+
+btnToggleSim.addEventListener("click", () => {
+  if (simInterval || userMode === "sim") {
+    userMode = "live";
+    stopSimulation();
+    setModePill("live", "WS CONNECTING…");
+    btnToggleSim.textContent = "Mode: Live";
+    connectWebSocket();
+  } else {
+    userMode = "sim";
+    disconnectWebSocket();
+    startSimulation();
+    btnToggleSim.textContent = "Mode: Sim";
+  }
+});
+
+// Periodic simulated block advance (completes a block on the wall)
+setInterval(() => {
+  if (simInterval && Math.random() < 0.45) {
+    advanceBlock();
+  }
+}, 12000);
+
+// ---- Seed Historical Wall Data ------------------------------
+(function seedHistory() {
+  for (let c = 0; c < COLS - 1; c++) {
+    const isArchive = c < DETAIL_CUTOFF_COL;
+    const density = isArchive ? 0.55 : (0.65 + 0.35 * (c / COLS));
+    for (let r = 0; r < ROWS; r++) {
+      if (Math.random() < density) {
+        const roll = Math.random();
+        let usd;
+        if (roll > 0.98) usd = 5e6 * Math.pow(10, Math.random() * 2.2);
+        else if (roll > 0.82) usd = 2e4 * Math.pow(10, Math.random() * 2);
+        else usd = 20 * Math.pow(10, Math.random() * 3);
+        wallData[c][r] = {
+          status: isArchive ? "archive" : "mined",
+          usd,
+          txs: isArchive ? 0 : (1 + Math.floor(Math.random() * 2400)),
+          height: isArchive ? null : (latestBlockHeight - ((COLS - 1 - c) * ROWS) + (ROWS - r)),
+          time: null
+        };
+      } else if (!isArchive) {
+        wallData[c][r] = makeEmptyCell("mined");
+      }
+    }
+  }
+
+  // Partially build the active rightmost column from the bottom up
+  builtInCol = Math.floor(ROWS * 0.45);
+  for (let r = ROWS - 1; r > getActiveRow(); r--) {
+    wallData[cFront][r] = {
+      status: "mined",
+      usd: 500 + Math.random() * 250000,
+      txs: 200 + Math.floor(Math.random() * 1800),
+      height: latestBlockHeight - (r - getActiveRow()),
+      time: null
+    };
+  }
+  wallData[cFront][getActiveRow()].status = "mining";
+  wallData[cFront][getActiveRow()].height = latestBlockHeight + 1;
+
+  rebuildHistoricalWall();
+  for (let r = 0; r < ROWS; r++) {
+    updateFrontBlock(r);
+  }
+})();
+
+// Start network
+connectWebSocket();
+setTimeout(() => {
+  if (!isLive && userMode === "auto") {
+    startSimulation();
+  }
+}, 3500);
+
+// ---- Animation & Render Loop --------------------------------
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = Math.min(clock.getDelta(), 0.1);
+
+  if (hoverState.dirty) {
+    hoverState.dirty = false;
+    handleHover(hoverState.normX, hoverState.normY, hoverState.clientX, hoverState.clientY);
+  }
+
+  // 1. Animate Front Extruded Voxels (wall remains completely static)
+  frontAccentLight.intensity += (2.4 - frontAccentLight.intensity) * 0.05;
+
+  for (let r = 0; r < ROWS; r++) {
+    const block = frontBlocks[r];
+    const cell = wallData[cFront][r];
+
+    block.currentDepth += (block.targetDepth - block.currentDepth) * 0.12;
+    block.mesh.scale.z = block.currentDepth;
+    block.mesh.position.z = block.currentDepth / 2;
+
+    if (block.glow > 0.01) {
+      block.glow *= 0.93;
+      block.lineMat.opacity = 0.95 * block.glow;
+      block.mat.emissive.copy(block.mat.color).multiplyScalar(0.4 + 0.8 * block.glow);
+      block.mat.emissiveIntensity = 0.35 + 1.8 * block.glow;
+    } else {
+      block.glow = 0;
+      block.lineMat.opacity = cell.status === "mining" ? 0.35 : 0;
+      if (cell.status !== "empty" && cell.usd > 0) {
+        block.mat.emissive.copy(block.mat.color);
+        block.mat.emissiveIntensity = (cell.status === "mining" ? 0.30 : 0.18) * getTxBrightness(cell.txs);
+      } else {
+        block.mat.emissive.setRGB(0, 0, 0);
+        block.mat.emissiveIntensity = 0;
+      }
+    }
+  }
+
+  // 2. Animate 3D Lasers & Traveling Photons
+  for (let i = activeLasers.length - 1; i >= 0; i--) {
+    const laser = activeLasers[i];
+    laser.progress += delta * laser.speed;
+
+    if (laser.progress <= 1.0) {
+      const pos = laser.curve.getPointAt(laser.progress);
+      laser.photonMesh.position.copy(pos);
+      laser.photonMesh.visible = true;
+    } else {
+      laser.photonMesh.visible = false;
+      laser.life *= 0.92;
+      laser.tubeMat.opacity = 0.85 * laser.life;
+      laser.coreMat.opacity = 0.95 * laser.life;
+
+      if (laser.life < 0.03) {
+        laserGroup.remove(laser.tubeMesh);
+        laserGroup.remove(laser.coreMesh);
+        laserGroup.remove(laser.photonMesh);
+        laser.tubeGeom.dispose();
+        laser.tubeMat.dispose();
+        laser.coreGeom.dispose();
+        laser.coreMat.dispose();
+        laser.photonMat.dispose();
+        activeLasers.splice(i, 1);
+      }
+    }
+  }
+
+  // 3. Animate Origin UTXO Markers
+  for (let i = originMarkers.length - 1; i >= 0; i--) {
+    const m = originMarkers[i];
+    m.life *= 0.94;
+    m.lineMat.opacity = m.life;
+    m.boxMat.opacity = 0.65 * m.life;
+    m.group.scale.multiplyScalar(1.008);
+    if (m.life < 0.03) {
+      markerGroup.remove(m.group);
+      m.lineMat.dispose();
+      m.boxMat.dispose();
+      originMarkers.splice(i, 1);
+    }
+  }
+
+  // 4. Render Scene & 2D Perspective Overlay
+  renderer.render(scene, camera);
+  drawPerspectiveLabels();
+}
+
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
