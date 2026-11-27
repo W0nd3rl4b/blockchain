@@ -1009,17 +1009,18 @@ function drawPerspectiveLabels() {
     if (mark.t < 0.28) continue; // Only show labels from "Last year" to "Just now"
     const c = Math.round(mark.t * (COLS - 1));
     const isJustNow = mark.t === 1.0;
-    const zPos = isJustNow && frontBlocks[ROWS - 1] ? frontBlocks[ROWS - 1].currentDepth : 0;
-    const pt = toScreen(colX(c) - (isJustNow ? 0.55 : 0), -WALL_HEIGHT / 2 + (isJustNow ? 0.55 : -0.8), zPos);
+    const pt = toScreen(colX(c) - (isJustNow ? 1.5 : 0), -WALL_HEIGHT / 2 - 0.8, 0);
     if (!pt.visible || pt.x < 10 || pt.x > w - 10) continue;
 
     ctxOverlay.textAlign = isJustNow ? "right" : "center";
-    ctxOverlay.fillText(mark.label, isJustNow ? pt.x - 6 : pt.x, pt.y + (isJustNow ? 3 : 14));
+    const textX = isJustNow ? pt.x - 4 : pt.x;
+    const tickX = isJustNow ? textX - ctxOverlay.measureText(mark.label).width * 0.5 : pt.x;
+    ctxOverlay.fillText(mark.label, textX, pt.y + 14);
     ctxOverlay.strokeStyle = "rgba(99, 120, 146, 0.4)";
     ctxOverlay.lineWidth = 1;
     ctxOverlay.beginPath();
-    ctxOverlay.moveTo(pt.x, pt.y);
-    ctxOverlay.lineTo(pt.x, pt.y + 6);
+    ctxOverlay.moveTo(tickX, pt.y);
+    ctxOverlay.lineTo(tickX, pt.y + 6);
     ctxOverlay.stroke();
   }
   ctxOverlay.restore();
