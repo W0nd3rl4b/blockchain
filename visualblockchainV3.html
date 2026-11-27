@@ -176,7 +176,8 @@
     gap: 4px;
   }
   #block-info .val { color: #eaf1f8; font-weight: 600; }
-  #block-info .price-line { font-size: 16.5px; line-height: 1.2; }
+  #block-info .price-line { font-size: 13.2px; line-height: 1.2; }
+  #block-info #price-val { font-size: 16.5px; }
 
   /* Controls Hint & Actions */
   #controls-bar {
@@ -770,8 +771,9 @@ function addFloatingTag(x3, y3, z3, text) {
     pos: new THREE.Vector3(x3 + 1.2, y3, z3),
     text,
     alpha: 1.0,
-    vy: 0.008 + Math.random() * 0.008,
-    vx: 0.015
+    lineOffset: null,
+    vy: 0.0126 + Math.random() * 0.0126,
+    vx: 0.0238
   };
   floatingDollarTags.push(tag);
   if (floatingDollarTags.length > 24) floatingDollarTags.shift();
@@ -1019,27 +1021,42 @@ function drawPerspectiveLabels() {
   }
   ctxOverlay.restore();
 
-  // 5. Floating Dollar Tags ($148, $75, etc.) in 3D right of front column
+  // 5. Floating Dollar Tags ($148, $75, etc.) floating right & up on separate lines
   ctxOverlay.save();
-  ctxOverlay.font = "700 12px 'Inter', sans-serif";
+  ctxOverlay.font = "700 14.5px 'Inter', sans-serif";
   ctxOverlay.textAlign = "left";
   ctxOverlay.textBaseline = "middle";
 
-  for (let i = floatingDollarTags.length - 1; i >= 0; i--) {
+  const placedTagYs = [];
+  const TAG_LINE_HEIGHT = 19;
+
+  for (let i = 0; i < floatingDollarTags.length; i++) {
     const tag = floatingDollarTags[i];
     tag.pos.y += tag.vy;
     tag.pos.x += tag.vx;
-    tag.alpha *= 0.985;
+    tag.alpha *= 0.962;
 
     const pt = toScreen(tag.pos.x, tag.pos.y, tag.pos.z);
     if (pt.visible) {
+      if (tag.lineOffset === null) {
+        let offset = 0;
+        while (placedTagYs.some(py => Math.abs((pt.y + offset) - py) < TAG_LINE_HEIGHT)) {
+          offset += TAG_LINE_HEIGHT;
+        }
+        tag.lineOffset = offset;
+      }
+      const drawY = pt.y + tag.lineOffset;
+      placedTagYs.push(drawY);
+
       ctxOverlay.fillStyle = `rgba(82, 242, 139, ${tag.alpha})`;
       ctxOverlay.shadowColor = "rgba(82, 242, 139, 0.95)";
       ctxOverlay.shadowBlur = 9;
-      ctxOverlay.fillText(tag.text, pt.x, pt.y);
+      ctxOverlay.fillText(tag.text, pt.x, drawY);
     }
+  }
 
-    if (tag.alpha < 0.04) {
+  for (let i = floatingDollarTags.length - 1; i >= 0; i--) {
+    if (floatingDollarTags[i].alpha < 0.04) {
       floatingDollarTags.splice(i, 1);
     }
   }
@@ -1089,7 +1106,7 @@ function hashString(str) {
 }
 
 function shortAddr(a, endChar) {
-  if (!a) return "──────────────";
+  if (!a) return "OP_RETURN / Script";
   if (endChar) {
     const stem = a.length > 20 ? a.slice(0, 24) : a.slice(0, 16);
     return stem + "…" + endChar;
@@ -1187,7 +1204,7 @@ function landTx(btc, outAddr, inAddr, historicalDaysAgo) {
 
   const tagText = formatUsdTag(usd);
   if (tagText) {
-    addFloatingTag(colX(cFront) + frontW + 0.6, rowY(rowDest), block.currentDepth * 0.8, tagText);
+    addFloatingTag(colX(cFront) + frontW + 0.6, WALL_HEIGHT * 0.2, block.currentDepth * 0.8, tagText);
   }
 
   appendTickerRow(inAddr, formatBtcDate(days), outAddr, btc);
@@ -1289,6 +1306,7 @@ setInterval(fetchPrice, 60000);
 let ws = null;
 let wsHeartbeat = null;
 let wsReconnectTimer = null;
+let lastWsMessageAt = 0;
 
 function connectWebSocket() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
@@ -1297,19 +1315,28 @@ function connectWebSocket() {
     ws = new WebSocket("wss://ws.blockchain.info/inv");
 
     ws.onopen = () => {
+      lastWsMessageAt = Date.now();
       setModePill(true, "LIVE · blockchain.info");
       ws.send(JSON.stringify({ op: "unconfirmed_sub" }));
       ws.send(JSON.stringify({ op: "blocks_sub" }));
 
       if (wsHeartbeat) clearInterval(wsHeartbeat);
       wsHeartbeat = setInterval(() => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
+        if (!ws) return;
+        if (Date.now() - lastWsMessageAt > 45000) {
+          console.warn("WS stream stalled (>45s without messages), reconnecting…");
+          setModePill(false, "RECONNECTING…");
+          try { ws.close(); } catch (e) {}
+          return;
+        }
+        if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ op: "ping" }));
         }
-      }, 30000);
+      }, 15000);
     };
 
     ws.onmessage = (evt) => {
+      lastWsMessageAt = Date.now();
       try {
         const msg = JSON.parse(evt.data);
         if (msg.op === "utx") {
@@ -1319,11 +1346,18 @@ function connectWebSocket() {
           let inAddr = null;
 
           if (Array.isArray(tx.out)) {
-            for (const o of tx.out) totalSat += (o.value || 0);
-            if (tx.out[0]) outAddr = tx.out[0].addr;
+            for (const o of tx.out) {
+              totalSat += (o.value || 0);
+              if (!outAddr && o.addr) outAddr = o.addr;
+            }
           }
-          if (Array.isArray(tx.inputs) && tx.inputs[0] && tx.inputs[0].prev_out) {
-            inAddr = tx.inputs[0].prev_out.addr;
+          if (Array.isArray(tx.inputs)) {
+            for (const inp of tx.inputs) {
+              if (inp && inp.prev_out && inp.prev_out.addr) {
+                inAddr = inp.prev_out.addr;
+                break;
+              }
+            }
           }
 
           if (totalSat > 0) {
@@ -1356,7 +1390,13 @@ function connectWebSocket() {
       }
     };
   } catch (e) {
-    setModePill(false, "OFFLINE");
+    setModePill(false, "RECONNECTING…");
+    if (!wsReconnectTimer) {
+      wsReconnectTimer = setTimeout(() => {
+        wsReconnectTimer = null;
+        connectWebSocket();
+      }, 8000);
+    }
   }
 }
 
