@@ -162,10 +162,6 @@
     background: #33f080;
     box-shadow: 0 0 12px #33f080;
   }
-  #status-pill.sim .dot {
-    background: #4facfe;
-    box-shadow: 0 0 10px #4facfe;
-  }
   #status-text {
     color: #cad8e6;
     letter-spacing: 0.5px;
@@ -175,9 +171,12 @@
     color: var(--dim);
     font-size: 11px;
     display: flex;
-    gap: 10px;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
   }
   #block-info .val { color: #eaf1f8; font-weight: 600; }
+  #block-info .price-line { font-size: 16.5px; line-height: 1.2; }
 
   /* Controls Hint & Actions */
   #controls-bar {
@@ -286,10 +285,9 @@
   </div>
   <div id="block-info">
     <span>HEIGHT <span id="height-val" class="val">—</span></span>
-    <span>BTC/USD <span id="price-val" class="val">$65,000</span></span>
+    <span class="price-line">BTC/USD <span id="price-val" class="val">$65,000</span></span>
   </div>
   <div id="controls-bar">
-    <button class="hud-btn" id="btn-toggle-sim" title="Toggle simulation mode">Mode: Auto</button>
     <button class="hud-btn" id="btn-audio" title="Toggle audio sound blips">Audio: Off</button>
   </div>
 </div>
@@ -408,7 +406,6 @@ function getThreeColor(usd, txs, c, r, status) {
 (function buildLegend() {
   const tbody = document.getElementById("legend-body");
   const legendData = [
-    ["100,000", "$1 Billion", 1e9],
     ["10,000",  "$100 Million", 1e8],
     ["1,000",   "$10 Million", 1e7],
     ["100",     "$1 Million", 1e6],
@@ -463,7 +460,7 @@ rimLight.position.set(-45, 12, 15);
 scene.add(rimLight);
 
 // Front-column dynamic neon glow light
-const frontAccentLight = new THREE.PointLight(0x52f28b, 2.6, 50);
+const frontAccentLight = new THREE.PointLight(0x52f28b, 1.8, 50);
 frontAccentLight.position.set(24, 0, 10);
 scene.add(frontAccentLight);
 
@@ -622,11 +619,11 @@ function updateFrontBlock(r) {
     block.mat.emissiveIntensity = 0;
     block.targetDepth = 0.35;
   } else if (cell.usd > 0) {
-    const baseColor = getThreeColor(cell.usd, cell.txs, cFront, r, cell.status);
+    const baseColor = getThreeColor(cell.usd, cell.txs, cFront, r, cell.status).multiplyScalar(0.70);
     block.mat.color.copy(baseColor);
     block.mat.opacity = 0.90;
     block.mat.emissive.copy(baseColor);
-    block.mat.emissiveIntensity = (cell.status === "mining" ? 0.30 : 0.18) * txBright;
+    block.mat.emissiveIntensity = (cell.status === "mining" ? 0.21 : 0.12) * txBright;
     const volBoost = Math.min(2.8, Math.log10(Math.max(10, cell.usd)) * 0.48);
     block.targetDepth = 1.2 + volBoost;
   } else {
@@ -970,24 +967,6 @@ function drawPerspectiveLabels() {
   const h = window.innerHeight;
   ctxOverlay.clearRect(0, 0, w, h);
 
-  // 2. "Block Stack" floating vertically along right edge
-  const pAddr1 = toScreen(colX(cFront) + frontW + 2.3, WALL_HEIGHT / 2 - 1.8, 0);
-  const pAddr2 = toScreen(colX(cFront) + frontW + 2.3, -WALL_HEIGHT / 2 + 1.8, 0);
-
-  if (pAddr1.visible && pAddr2.visible) {
-    const angle = Math.atan2(pAddr2.y - pAddr1.y, pAddr2.x - pAddr1.x);
-    ctxOverlay.save();
-    const midX = (pAddr1.x + pAddr2.x) * 0.5 + 30;
-    const midY = (pAddr1.y + pAddr2.y) * 0.5;
-    ctxOverlay.translate(midX, midY);
-    ctxOverlay.rotate(angle);
-    ctxOverlay.font = "600 13px 'Inter', sans-serif";
-    ctxOverlay.fillStyle = "#8da2bc";
-    ctxOverlay.textAlign = "center";
-    ctxOverlay.fillText("Block Stack", 0, 0);
-    ctxOverlay.restore();
-  }
-
   // 3. Block slot markers on the front column (1..32 bottom-to-top)
   ctxOverlay.save();
   ctxOverlay.font = "10px 'JetBrains Mono', monospace";
@@ -1275,7 +1254,7 @@ function advanceBlock(newHeight, blockData) {
     updateFrontBlock(nextRow);
   }
 
-  frontAccentLight.intensity = 6.0;
+  frontAccentLight.intensity = 4.2;
   setTimeout(() => {
     isScrolling = false;
   }, 400);
@@ -1286,14 +1265,9 @@ const statusPill = document.getElementById("status-pill");
 const statusText = document.getElementById("status-text");
 const heightVal = document.getElementById("height-val");
 const priceVal = document.getElementById("price-val");
-const btnToggleSim = document.getElementById("btn-toggle-sim");
-let isLive = false;
-let simInterval = null;
-let userMode = "auto"; // "auto" | "live" | "sim"
 
-function setModePill(mode, label) {
-  statusPill.className = "";
-  statusPill.classList.add(mode === "live" ? "live" : "sim");
+function setModePill(isConnected, label) {
+  statusPill.className = isConnected ? "live" : "";
   statusText.textContent = label;
 }
 
@@ -1316,40 +1290,14 @@ let ws = null;
 let wsHeartbeat = null;
 let wsReconnectTimer = null;
 
-function disconnectWebSocket() {
-  if (wsReconnectTimer) {
-    clearTimeout(wsReconnectTimer);
-    wsReconnectTimer = null;
-  }
-  if (wsHeartbeat) {
-    clearInterval(wsHeartbeat);
-    wsHeartbeat = null;
-  }
-  isLive = false;
-  if (ws) {
-    ws.onclose = null;
-    ws.onerror = null;
-    ws.onmessage = null;
-    try { ws.close(); } catch (e) {}
-    ws = null;
-  }
-}
-
 function connectWebSocket() {
-  if (userMode === "sim") return;
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
 
   try {
     ws = new WebSocket("wss://ws.blockchain.info/inv");
 
     ws.onopen = () => {
-      if (userMode === "sim") {
-        disconnectWebSocket();
-        return;
-      }
-      stopSimulation();
-      setModePill("live", "LIVE · blockchain.info");
-      isLive = true;
+      setModePill(true, "LIVE · blockchain.info");
       ws.send(JSON.stringify({ op: "unconfirmed_sub" }));
       ws.send(JSON.stringify({ op: "blocks_sub" }));
 
@@ -1362,7 +1310,6 @@ function connectWebSocket() {
     };
 
     ws.onmessage = (evt) => {
-      if (userMode === "sim") return;
       try {
         const msg = JSON.parse(evt.data);
         if (msg.op === "utx") {
@@ -1392,18 +1339,16 @@ function connectWebSocket() {
     };
 
     ws.onerror = () => {
-      isLive = false;
-      if (userMode === "auto") startSimulation();
+      setModePill(false, "RECONNECTING…");
     };
 
     ws.onclose = () => {
-      isLive = false;
+      setModePill(false, "RECONNECTING…");
       if (wsHeartbeat) {
         clearInterval(wsHeartbeat);
         wsHeartbeat = null;
       }
-      if (userMode === "auto") startSimulation();
-      if (userMode !== "sim" && !wsReconnectTimer) {
+      if (!wsReconnectTimer) {
         wsReconnectTimer = setTimeout(() => {
           wsReconnectTimer = null;
           connectWebSocket();
@@ -1411,8 +1356,7 @@ function connectWebSocket() {
       }
     };
   } catch (e) {
-    isLive = false;
-    if (userMode === "auto") startSimulation();
+    setModePill(false, "OFFLINE");
   }
 }
 
@@ -1457,77 +1401,13 @@ function pollTipHeight() {
 
       const tip = blocks[0];
       if (tip.height > latestBlockHeight) {
-        if (userMode !== "sim") {
-          advanceBlock(tip.height, tip);
-        } else {
-          latestBlockHeight = tip.height;
-          heightVal.textContent = "#" + latestBlockHeight.toLocaleString();
-        }
+        advanceBlock(tip.height, tip);
       }
     })
     .catch(err => console.warn("Tip height fetch failed:", err));
 }
 pollTipHeight();
 setInterval(pollTipHeight, 30000);
-
-// ---- Simulation Engine (Fallback & Instant Active) -----------
-const SIM_ADDR_CHARS = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-function randomBase58(len) {
-  let s = "1";
-  for (let i = 1; i < len; i++) {
-    s += SIM_ADDR_CHARS[Math.floor(Math.random() * SIM_ADDR_CHARS.length)];
-  }
-  return s;
-}
-
-function simTx() {
-  const roll = Math.random();
-  let btc;
-  if (roll > 0.985) btc = 50 + Math.random() * 800;
-  else if (roll > 0.88) btc = 2 + Math.random() * 40;
-  else if (roll > 0.50) btc = 0.05 + Math.random() * 1.5;
-  else btc = 0.0003 + Math.random() * 0.04;
-
-  landTx(btc, randomBase58(34), randomBase58(34));
-}
-
-function startSimulation() {
-  if (simInterval) return;
-  setModePill("sim", "SIMULATED");
-  simInterval = setInterval(() => {
-    const burst = 1 + Math.floor(Math.random() * 2);
-    for (let i = 0; i < burst; i++) simTx();
-  }, 320);
-}
-
-function stopSimulation() {
-  if (simInterval) {
-    clearInterval(simInterval);
-    simInterval = null;
-  }
-}
-
-btnToggleSim.addEventListener("click", () => {
-  if (simInterval || userMode === "sim") {
-    userMode = "live";
-    stopSimulation();
-    setModePill("live", "WS CONNECTING…");
-    btnToggleSim.textContent = "Mode: Live";
-    connectWebSocket();
-  } else {
-    userMode = "sim";
-    disconnectWebSocket();
-    startSimulation();
-    btnToggleSim.textContent = "Mode: Sim";
-  }
-});
-
-// Periodic simulated block advance (completes a block on the wall)
-setInterval(() => {
-  if (simInterval && Math.random() < 0.45) {
-    advanceBlock();
-  }
-}, 12000);
 
 // ---- Seed Historical Wall Data ------------------------------
 (function seedHistory() {
@@ -1574,13 +1454,8 @@ setInterval(() => {
   }
 })();
 
-// Start network
+// Start live WebSocket
 connectWebSocket();
-setTimeout(() => {
-  if (!isLive && userMode === "auto") {
-    startSimulation();
-  }
-}, 3500);
 
 // ---- Animation & Render Loop --------------------------------
 const clock = new THREE.Clock();
@@ -1595,7 +1470,7 @@ function animate() {
   }
 
   // 1. Animate Front Extruded Voxels (wall remains completely static)
-  frontAccentLight.intensity += (2.4 - frontAccentLight.intensity) * 0.05;
+  frontAccentLight.intensity += (1.68 - frontAccentLight.intensity) * 0.05;
 
   for (let r = 0; r < ROWS; r++) {
     const block = frontBlocks[r];
@@ -1607,15 +1482,15 @@ function animate() {
 
     if (block.glow > 0.01) {
       block.glow *= 0.93;
-      block.lineMat.opacity = 0.95 * block.glow;
-      block.mat.emissive.copy(block.mat.color).multiplyScalar(0.4 + 0.8 * block.glow);
-      block.mat.emissiveIntensity = 0.35 + 1.8 * block.glow;
+      block.lineMat.opacity = 0.66 * block.glow;
+      block.mat.emissive.copy(block.mat.color).multiplyScalar(0.28 + 0.56 * block.glow);
+      block.mat.emissiveIntensity = 0.24 + 1.25 * block.glow;
     } else {
       block.glow = 0;
-      block.lineMat.opacity = cell.status === "mining" ? 0.35 : 0;
+      block.lineMat.opacity = cell.status === "mining" ? 0.24 : 0;
       if (cell.status !== "empty" && cell.usd > 0) {
         block.mat.emissive.copy(block.mat.color);
-        block.mat.emissiveIntensity = (cell.status === "mining" ? 0.30 : 0.18) * getTxBrightness(cell.txs);
+        block.mat.emissiveIntensity = (cell.status === "mining" ? 0.21 : 0.12) * getTxBrightness(cell.txs);
       } else {
         block.mat.emissive.setRGB(0, 0, 0);
         block.mat.emissiveIntensity = 0;
